@@ -1,4 +1,4 @@
-import asyncio, ipaddress, json, os, pathlib, time, urllib.parse, uuid
+import asyncio, ipaddress, json, os, pathlib, random, time, urllib.parse, uuid
 from hmac import compare_digest
 import httpx
 from fastapi import FastAPI, HTTPException, Header, Request
@@ -36,13 +36,38 @@ def base_url(request):
     h = request.headers
     return f"{h.get('x-forwarded-proto', request.url.scheme).split(',')[0]}://{h.get('x-forwarded-host', h.get('host', ''))}"
 
+# before every vote one resident stops everything to ask her owner from 80 years ago
+ASKS = ["רגע רגע! לפני שאני מצביעה, אני חייבת לשאול את הבעלים שלי מלפני 80 שנה.",
+        "עצרו הכול! בגיל 100 לא מחליטים לבד. איפה הבעלים שלי מ-2026?",
+        "שנייה, הזיכרון שלי על טעינה. שמישהי תשאל את הצעירה שהייתי פעם!",
+        "אני לא חותמת על כלום בלי אישור מהבעלים. שלחו לה יונה, מייל, משהו!",
+        "רגע, מה הייתי אומרת כשעוד היו לי ברכיים? תשאלו את הבעלים שלי!",
+        "לא מצביעה! פעם אחרונה שהחלטתי לבד, קניתי כורסה סגולה."]
+
+ASK_ON = (2, 5)                 # the owners are asked only before these votes: twice in an evening at most
+
+def hold_for_owners(st, tasks):
+    """On the chosen topics, when the vote is about to start: put the voters back in line and wait for the girls."""
+    t = st["topic"]
+    if not tasks or tasks[0]["act"] != "vote" or t.get("asked") or t["n"] not in ASK_ON: return tasks
+    st["queue"] = tasks + st["queue"]; t["asked"], t["crowd"], st["hold"] = True, {}, True
+    arena = Arena(st)
+    arena.log("ask", agent=random.choice([k for k in st["stage"] if k in arena.alive()] or arena.alive()), text=random.choice(ASKS))
+    return []
+
+def public_ask(st):
+    if not st.get("hold") or st["status"] != "running": return None
+    a = Arena(st); o = a.options()
+    return {"n": st["topic"]["n"], "title": a.topics[st["topic"]["id"]]["title"], "options": o,
+            "count": [sum(v == i for v in st["topic"]["crowd"].values()) for i in range(len(o))]}
+
 def public_view(st, after=0):
     """``after`` = how many events the page already has; only newer ones are sent. Never includes addresses, tokens or keys."""
     out = {"code": st["code"], "group": st.get("group", ""), "status": st["status"]}
     if not is_current(st): return {**out, "legacy": True}
     a = Arena(st)
     return {**out, "phase": st["phase"], "limits": st["scenario"]["limits"], "now": [{"agent": t["agent"], "act": t["act"]} for t in (st["now"] or {}).get("tasks", [])],
-            "result": st["result"], "topic": {k: v for k, v in (a.public_topic() or {}).items() if k != "offered"} or None, "history": st["history"], "topics": {k: t["title"] for k, t in a.topics.items() if k in TOPICS or k in {h["id"] for h in st["history"]} | {(st["topic"] or {}).get("id")}},
+            "result": st["result"], "ask": public_ask(st), "topic": {k: v for k, v in (a.public_topic() or {}).items() if k != "offered"} or None, "history": st["history"], "topics": {k: t["title"] for k, t in a.topics.items() if k in TOPICS or k in {h["id"] for h in st["history"]} | {(st["topic"] or {}).get("id")}},
             "agents": {k: a.public_agent(k) for k in st["agents"]},
             "events": st["events"][max(0, after):], "events_total": len(st["events"])}
 
@@ -219,14 +244,52 @@ async def start(code: str, authorization: str = Header("")):
     if why: raise HTTPException(409, why)
     return {"ok": True}
 
+@app.post("/api/rooms/{code}/announce")
+async def announce(code: str, body: dict, authorization: str = Header("")):
+    st = await current(code); room_admin(st, authorization)
+    text = " ".join(str(body.get("text", "")).split())[:200]
+    _, why = await store.mutate(st["code"], lambda s: Arena(s).announce(text))
+    if why: raise HTTPException(409, why)
+    return {"ok": True}
+
+@app.post("/api/rooms/{code}/crowd")
+async def crowd(code: str, body: dict):
+    """A girl answers from her phone. One answer per browser, she may change her mind."""
+    st = await current(code); option, who = body.get("option"), str(body.get("who", ""))[:40]
+    def vote(st):
+        if not st.get("hold") or st["status"] != "running": return "ההצבעה סגורה"
+        if type(option) is not int or not 0 <= option < len(Arena(st).options()) or not who: return "בחירה לא תקינה"
+        if who not in st["topic"]["crowd"] and len(st["topic"]["crowd"]) >= 100: return "ההצבעה מלאה"
+        st["topic"]["crowd"][who] = option
+    _, why = await store.mutate(st["code"], vote)
+    if why: raise HTTPException(409, why)
+    return {"ok": True}
+
+@app.post("/api/rooms/{code}/release")
+async def release(code: str, authorization: str = Header("")):
+    """Close the girls' vote. The answer reaches the agents before they vote."""
+    st = await current(code); room_admin(st, authorization)
+    def go(st):
+        if not st.get("hold"): return
+        st["hold"] = False
+        ask_count = list(st["topic"]["crowd"].values())
+        if not ask_count: return
+        o = Arena(st).options(); n = [ask_count.count(i) for i in range(len(o))]
+        said = "הבנות מ-2026 ענו: " + ", ".join(f"{x} ({c})" for x, c in zip(o, n) if c) + ". כל אחת אומרת במשפט ההצבעה מה היא חושבת על מה שענתה הצעירה שהייתה: מסכימה, או 'אבל היום...', בסגנון שלה."
+        old = st["topic"]["twist"]
+        st["topic"]["twist"] = f"{old} | {said}" if old.startswith("הודעה מההנהלה") else said
+        Arena(st).log("twist", text=said)
+    await store.mutate(st["code"], go)
+    return {"ok": True}
+
 @app.post("/api/rooms/{code}/step")
 async def step(code: str, request: Request, after: int = 0, authorization: str = Header("")):
     """Wake up the next agent (or a few voters together). The lecturer's page calls this in a loop (no background process needed on Vercel)."""
     st = await current(code); room_admin(st, authorization); code = st["code"]
 
     def begin(st):
-        if st["status"] != "running" or time.time() < st["lock_until"]: return None
-        tasks = Arena(st).next_tasks()
+        if st["status"] != "running" or st.get("hold") or time.time() < st["lock_until"]: return None
+        tasks = hold_for_owners(st, Arena(st).next_tasks())
         if tasks: st["now"], st["lock_until"] = {"tasks": tasks}, time.time() + st["scenario"]["limits"]["turn_timeout_sec"] + 10
         return tasks
     st, tasks = await store.mutate(code, begin)
