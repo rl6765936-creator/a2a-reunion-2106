@@ -159,6 +159,13 @@ class Arena:
 
     def _pick(self, tid): self.topic["id"] = tid
 
+    def announce(self, text):
+        """A live message from the room's manager. Agents read it like a twist, from their next turn."""
+        if self.st["status"] != "running" or not self.topic: return "אפשר לשלוח הודעה רק בזמן ויכוח"
+        if not text: return "ההודעה ריקה"
+        self.topic["twist"] = "הודעה מההנהלה: " + text
+        self.log("twist", text=self.topic["twist"])
+
     def _debate_round(self):
         t = self.topic; t["round"] += 1; t["round_grabs"] = 0; t["pending"] = None
         if t["round"] == 2 and self.st["twists"]:                                # the middle of the argument: one twist from the management

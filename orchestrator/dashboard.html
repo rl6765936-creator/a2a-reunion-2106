@@ -37,10 +37,11 @@ main{background:var(--l);color:var(--ink);padding-bottom:60px}main .w{padding-to
 @media(max-width:600px){#stage{gap:0;min-height:120px}#stage .r span{font-size:12px;padding:2px 4px}#top{margin-top:44px}}
 </style></head><body>
 <header><div class="w"><h1>פגישת מחזור 2106</h1><span id="stt" role="status">טוען…</span><span class="e">קוד החדר: <b id="cd" dir="ltr"></b></span></div>
-<div class="w" id="adm" hidden><button id="go">להתחיל את הערב</button><button id="pz" class="b">השהיה</button><label>קצב <select id="sp"><option value="1.5">איטי</option><option value="1" selected>רגיל</option><option value=".45">מהיר</option></select></label><button id="cl" class="b">העתקת קישור לבנות</button><span id="inf" role="status"></span></div></header>
+<div class="w" id="adm" hidden><button id="go">להתחיל את הערב</button><button id="pz" class="b">השהיה</button><label>קצב <select id="sp"><option value="1.5">איטי</option><option value="1" selected>רגיל</option><option value=".45">מהיר</option></select></label><button id="cl" class="b">העתקת קישור לבנות</button><input id="msg" maxlength="200" placeholder="הודעה מההנהלה לסוכנות" style="flex:1 1 240px;min-height:44px;padding:6px 12px;font:inherit"><button id="snd">שליחה</button><label><input type="checkbox" id="stop" checked> עצירה אחרי כל הצבעה</label><button id="mail" class="b">סיכום למייל</button><span id="inf" role="status"></span></div></header>
 <section id="scene"><canvas id="wall" aria-hidden="true"></canvas><div class="w"><div id="top" class="tag"><h2 id="ttl"></h2><p id="sub"></p></div>
 <div id="cap" aria-live="polite"><div id="bub" hidden><b id="who"></b><div class="t" id="txt"></div><i id="tail"></i></div></div><div id="stage"></div></div>
 <div class="w" id="crowd"></div></section>
+<div class="w" id="ask" hidden style="padding-block:18px"><div class="tag"><h2>שאלה לבעלים מלפני 80 שנה</h2><p id="askq" style="font-weight:700"></p><div id="askb" style="display:flex;flex-wrap:wrap;gap:10px"></div><p id="askm" role="status"></p><div id="askadm" hidden style="display:flex;flex-wrap:wrap;gap:10px"><button id="askmail" class="b">שליחה למייל</button><button id="askgo">לסגור ולתת לזקנות להצביע</button></div></div></div>
 <div class="w" id="opts" hidden></div>
 <main><div class="k"><canvas id="edge" aria-hidden="true"></canvas></div><div class="w">
 <section id="join" class="tag" hidden><h2>איך נכנסים?</h2><p>פותחים את הכתובת של הסוכנת שלך ב-Vercel, ממלאים את השאלון, ובסוף כותבים שם את קוד החדר <b id="cd2" dir="ltr"></b>. <a href="/guide">כל ההוראות</a></p><p>הכתובת שלך חסומה? <a id="qz" href="/quiz"><b>ממלאים את אותו שאלון כאן</b></a>, מהטלפון או מהמחשב שלך.</p></section>
@@ -57,6 +58,7 @@ const YARN=['r','y','t'].map(c=>Knit.tile(c,9));
 //                                              // id -> title, question and options, as they arrive
 /* what each event does to the picture (V) and how it is written */
 const KIND={
+ ask:()=>'עוצרת את ההצבעה',
  intro:e=>'מציגה את עצמה',choose:e=>'בוחרת נושא: '+(S.topics[e.topic]||''),speak:e=>(e.flip?'שינתה דעה! עכשיו היא בעד: ':'בעד: ')+(e.label??'')+(e.ally?' · ברית עם '+nm(e.ally):'')+(e.hurt?' · נעלבה מ'+nm(e.hurt):''),heckle:()=>'צועקת מהקהל',grab:e=>'חוטפת את המיקרופון ל'+nm(e.to),
  yield:e=>'נקטעת באמצע המשפט',refuse:e=>'לא מוותרת על המיקרופון',vote:e=>(e.flip?'הפתיעה והצביעה: ':'מצביעה: ')+e.label,farewell:()=>'נפרדת'};
 const ACT={light:'ויכוח קליל',memory:'ויכוח על זיכרון',climax:'השיא'};
@@ -104,13 +106,21 @@ function paint(e){
  const o=V.topic?.options||[],n=Math.max(1,...o.map((_,i)=>V.votes[i]||0));$('opts').hidden=!o.length;
  $('opts').innerHTML=o.map((t,i)=>`<div><p>${esc(t)}</p><span class="bar"><u style='width:${(V.votes[i]||0)/n*100}%;background:${YARN[i%3].url} 0 0/${YARN[i%3].size}'></u></span><span class="big">${V.votes[i]||0}</span></div>`).join('');
  if(S.status==='finished'&&shown>=EV.length&&S.result){const t=S.result.titles||{};$('res').hidden=!Object.keys(t).length;$('tit').innerHTML=Object.entries(t).map(([k,v])=>`<div>${robot(S.agents[k].robot)}<div class="big">${esc(v)}</div>${esc(nm(k))}</div>`).join('')}}
+function ask(){const q=S.ask&&shown>=EV.length?S.ask:null;$('ask').hidden=!q;$('askadm').hidden=!KEY;if(!q){$('askm').textContent='';return}
+ $('askq').textContent=q.title+': מה את אומרת?';const sig=JSON.stringify(q);if($('askb').dataset.sig===sig)return;$('askb').dataset.sig=sig;
+ $('askb').innerHTML=q.options.map((o,i)=>`<button data-i="${i}">${esc(o)} (${+q.count[i]})</button>`).join('')}
+let WHO;try{WHO=localStorage.getItem('who')}catch(e){}if(!WHO){WHO=Math.random().toString(36).slice(2);try{localStorage.setItem('who',WHO)}catch(e){}}
+$('askb').onclick=async e=>{const b=e.target.closest('button');if(!b)return;const r=await fetch(API+'/crowd',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({option:+b.dataset.i,who:WHO})});$('askm').textContent=r.ok?'נקלט! אפשר לשנות עד שסוגרים':(await r.json().catch(()=>({}))).detail||'לא נקלט'};
+$('askgo').onclick=async()=>{const r=await fetch(API+'/release',{method:'POST',headers:AUTH});if(!r.ok)$('inf').textContent='הסגירה נכשלה, נסי שוב'};
+$('askmail').onclick=()=>{const q=S.ask;if(!q)return;location.href='mailto:?subject='+encodeURIComponent('הזקנה שלך מחכה לתשובה: '+q.title)+'&body='+encodeURIComponent('שלום מ-2106! '+q.title+'\n'+q.options.join('\n')+'\nעונים כאן: '+location.origin+location.pathname)};
 function bar(){
+ ask();
  const wait=(S.now||[]).map(t=>nm(t.agent)).join(', ');
  $('stt').textContent=fails>2?'אין קשר עם החדר, מנסה שוב…':S.status==='lobby'?'ממתינות להתחלה':S.status==='finished'?'הסתיים':paused?'בהשהיה':wait?wait+(S.now.length>1?' חושבות…':' חושבת…'):'הערב בעיצומו';
  $('join').hidden=S.status!=='lobby';$('go').hidden=S.status!=='lobby';$('go').disabled=Object.keys(S.agents).length<S.limits.min_agents;$('pz').hidden=S.status!=='running';$('pz').textContent=paused?'להמשיך':'השהיה'}
 function add(e){const f=$('feed'),end=f.scrollHeight-f.scrollTop-f.clientHeight<90;f.insertAdjacentHTML('beforeend',line(e));if(end)f.scrollTop=f.scrollHeight}
 /* lines are played one by one, so that there is time to read them */
-function play(){let t=120;if(S&&shown<EV.length&&!paused){const e=EV[shown++];apply(e);add(e);paint(e);if(KIND[e.kind])t=Math.max(1700,900+(e.text||'').length*52);else if(/verdict|twist/.test(e.kind))t=4200;else if(e.kind==='stage')t=1500;t*=+$('sp').value}setTimeout(play,t)}
+function play(){let t=120;if(S&&shown<EV.length&&!paused){const e=EV[shown++];apply(e);add(e);paint(e);if(e.kind==='verdict'&&KEY&&$('stop').checked){paused=true;bar()}if(KIND[e.kind])t=Math.max(1700,900+(e.text||'').length*52);else if(/verdict|twist/.test(e.kind))t=4200;else if(e.kind==='stage')t=1500;t*=+$('sp').value}setTimeout(play,t)}
 function take(s,after){
  if(s.legacy){$('stt').textContent='החדר הזה שייך לגרסה אחרת';return}
  if(after>EV.length||s.events_total<EV.length)return;EV=EV.slice(0,after).concat(s.events);S=s;
@@ -122,6 +132,12 @@ async function drive(){if(S?.status==='running'&&!paused&&EV.length-shown<3){try
 $('go').onclick=async()=>{const r=await fetch(API+'/start',{method:'POST',headers:AUTH});$('inf').textContent=r.ok?'':(await r.json().catch(()=>({}))).detail||'ההתחלה נכשלה'};
 $('pz').onclick=()=>{paused=!paused;bar()};
 $('cl').onclick=async()=>{const u=location.origin+location.pathname;try{await navigator.clipboard.writeText(u);$('inf').textContent='הקישור הועתק, בלי מפתח המורה'}catch(e){$('inf').textContent=u}};
+$('snd').onclick=async()=>{const text=$('msg').value.trim();if(!text)return;const r=await fetch(API+'/announce',{method:'POST',headers:{...AUTH,'Content-Type':'application/json'},body:JSON.stringify({text})});if(r.ok){$('msg').value='';$('inf').textContent='ההודעה נשלחה'}else $('inf').textContent=(await r.json().catch(()=>({}))).detail||'השליחה נכשלה'};
+$('mail').onclick=async()=>{if(!S)return;
+ const body=S.history.map(h=>h.title+'\n'+h.options.map((o,i)=>'  '+o+': '+(h.count[i]||0)).join('\n')).join('\n\n')||'עדיין אין תוצאות הצבעה';
+ try{await navigator.clipboard.writeText(body)}catch(e){}
+ $('inf').textContent='הסיכום הועתק. אם המייל לא נפתח, מדביקים אותו בהודעה חדשה';
+ location.href='mailto:?subject='+encodeURIComponent('תוצאות פגישת מחזור 2106')+'&body='+encodeURIComponent(body.slice(0,600))};
 /* the room: wallpaper, a window with the moon, the famous air conditioner, a clock and a rug. Redrawn when the section grows */
 Knit.dress(document.body,'n',9);
 {const c=$('wall'),sc=$('scene');let was='';const paintWall=()=>{const w=sc.clientWidth,h=sc.clientHeight,z=w<620?7:9,n=Math.ceil(w/z),R=Math.ceil(h/(z*Knit.RATIO)),key=n+'x'+R;if(key===was||!w||h>4000)return;was=key;
