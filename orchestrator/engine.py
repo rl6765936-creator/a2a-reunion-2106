@@ -138,7 +138,7 @@ class Arena:
 
     def _new_topic(self):
         used = {h["id"] for h in self.st["history"]}
-        left = [t for t in self.topics if t not in used]
+        left = [t for t in (self.st.get("topics") or self.topics) if t not in used]
         if len(self.st["history"]) >= self.limits["topics"] or not left:
             self.st["topic"], self.st["stage"] = None, []
             return self._phase("farewell", self._everyone("farewell"))
