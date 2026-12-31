@@ -14,7 +14,7 @@ GEMINI = os.environ.get("AGENT_MODEL", "gemini-3.8-flash,gemini-3.5-flash-lite")
 def ask_claude(system, user):
     import anthropic
     client = anthropic.Anthropic(timeout=15, max_retries=1)                  # reads ANTHROPIC_API_KEY
-    r = client.messages.create(model=CLAUDE, max_tokens=900, system=system, messages=[{"role": "user", "content": user}])
+    r = client.messages.create(model=CLAUDE, max_tokens=900, thinking={"type": "disabled"}, system=system, messages=[{"role": "user", "content": user}])
     return "".join(b.text for b in r.content if b.type == "text")
 
 
