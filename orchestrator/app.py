@@ -48,6 +48,9 @@ ASK_ON = (2, 5)                 # the owners are asked only before these votes: 
 
 def hold_for_owners(st, tasks):
     """On the chosen topics, when the vote is about to start: put the voters back in line and wait for the girls."""
+    if tasks and tasks[0]["act"] == "farewell" and st.get("owners") and not st.get("letters_asked"):
+        st["queue"] = tasks + st["queue"]; st["letters_asked"], st["letters"], st["hold"] = True, {}, True
+        return []
     t = st["topic"]
     if not tasks or tasks[0]["act"] != "vote" or t.get("asked") or t["n"] not in ASK_ON: return tasks
     st["queue"] = tasks + st["queue"]; t["asked"], t["crowd"], st["hold"] = True, {}, True
@@ -57,8 +60,9 @@ def hold_for_owners(st, tasks):
 
 def public_ask(st):
     if not st.get("hold") or st["status"] != "running": return None
+    if st["phase"] == "farewell": return {"kind": "letter", "done": len(st["letters"]), "total": len(st["owners"])}
     a = Arena(st); o = a.options()
-    return {"n": st["topic"]["n"], "title": a.topics[st["topic"]["id"]]["title"], "options": o,
+    return {"kind": "vote", "n": st["topic"]["n"], "title": a.topics[st["topic"]["id"]]["title"], "options": o,
             "count": [sum(v == i for v in st["topic"]["crowd"].values()) for i in range(len(o))]}
 
 def public_view(st, after=0):
@@ -67,7 +71,7 @@ def public_view(st, after=0):
     if not is_current(st): return {**out, "legacy": True}
     a = Arena(st)
     return {**out, "phase": st["phase"], "limits": st["scenario"]["limits"], "now": [{"agent": t["agent"], "act": t["act"]} for t in (st["now"] or {}).get("tasks", [])],
-            "result": st["result"], "ask": public_ask(st), "topic": {k: v for k, v in (a.public_topic() or {}).items() if k != "offered"} or None, "history": st["history"], "topics": {k: t["title"] for k, t in a.topics.items() if k in TOPICS or k in {h["id"] for h in st["history"]} | {(st["topic"] or {}).get("id")}},
+            "result": st["result"], "ask": public_ask(st), "linked": list(st.get("owners", {}).values()), "topic": {k: v for k, v in (a.public_topic() or {}).items() if k != "offered"} or None, "history": st["history"], "topics": {k: t["title"] for k, t in a.topics.items() if k in TOPICS or k in {h["id"] for h in st["history"]} | {(st["topic"] or {}).get("id")}},
             "agents": {k: a.public_agent(k) for k in st["agents"]},
             "events": st["events"][max(0, after):], "events_total": len(st["events"])}
 
@@ -257,13 +261,52 @@ async def crowd(code: str, body: dict):
     """A girl answers from her phone. One answer per browser, she may change her mind."""
     st = await current(code); option, who = body.get("option"), str(body.get("who", ""))[:40]
     def vote(st):
-        if not st.get("hold") or st["status"] != "running": return "ההצבעה סגורה"
+        if not st.get("hold") or st["status"] != "running" or st["phase"] == "farewell": return "ההצבעה סגורה"
         if type(option) is not int or not 0 <= option < len(Arena(st).options()) or not who: return "בחירה לא תקינה"
         if who not in st["topic"]["crowd"] and len(st["topic"]["crowd"]) >= 100: return "ההצבעה מלאה"
         st["topic"]["crowd"][who] = option
     _, why = await store.mutate(st["code"], vote)
     if why: raise HTTPException(409, why)
     return {"ok": True}
+
+@app.post("/api/rooms/{code}/link")
+async def link(code: str, body: dict):
+    """A girl says which resident is hers. One girl per resident, the latest choice wins."""
+    st = await current(code); aid, who = str(body.get("agent", "")), str(body.get("who", ""))[:40]
+    def go(st):
+        if aid not in st["agents"] or not who: return "בחירה לא תקינה"
+        new = aid not in st.get("owners", {}).values()
+        st["owners"] = {**{w: k for w, k in st.get("owners", {}).items() if k != aid and w != who}, who: aid}
+        if new: Arena(st).log("linked", agent=aid, text="התחברתי! אני מחוברת לבעלים שלי, בת 20. אם יהיו לי שאלות, אפנה אליה.")
+    _, why = await store.mutate(st["code"], go)
+    if why: raise HTTPException(409, why)
+    return {"ok": True}
+
+@app.post("/api/rooms/{code}/letter")
+async def letter(code: str, body: dict):
+    """Before the farewell every girl writes one line to her resident."""
+    st = await current(code); who, text = str(body.get("who", ""))[:40], " ".join(str(body.get("text", "")).split())[:120]
+    def go(st):
+        aid = st.get("owners", {}).get(who)
+        if not st.get("hold") or st["status"] != "running" or st["phase"] != "farewell": return "עכשיו אי אפשר לשלוח מסר"
+        if not aid: return "קודם בוחרים את השם שלך"
+        if not text: return "המסר ריק"
+        st["letters"][aid] = text
+    _, why = await store.mutate(st["code"], go)
+    if why: raise HTTPException(409, why)
+    return {"ok": True}
+
+def personal(st, aid, act, briefing):
+    """What only this resident hears from her own girl. It goes into the goal, which every agent already reads."""
+    who = next((w for w, k in st.get("owners", {}).items() if k == aid), None)
+    if not who: return briefing
+    if act == "vote" and st["topic"] and who in st["topic"].get("crowd", {}):
+        mine = Arena(st).options()[st["topic"]["crowd"][who]]
+        briefing["goal"] += f" הבעלים שלך (את בגיל 20) בחרה: '{mine}'. במשפט ההצבעה אמרי 'הצעירה שלי בחרה' והגיבי: מסכימה או לא."
+    if act == "farewell":
+        got = st.get("letters", {}).get(aid)
+        briefing["goal"] += (f" הבעלים שלך (את בגיל 20) כתבה לך: '{got}'. ענ" + "י לה." if got else "") + " בפרידה אמרי משפט אחד לעצמך בגיל 20."
+    return briefing
 
 @app.post("/api/rooms/{code}/release")
 async def release(code: str, authorization: str = Header("")):
@@ -272,6 +315,9 @@ async def release(code: str, authorization: str = Header("")):
     def go(st):
         if not st.get("hold"): return
         st["hold"] = False
+        if st["phase"] == "farewell":
+            for k, x in st["letters"].items(): Arena(st).log("owner", agent=k, text=x)
+            return
         ask_count = list(st["topic"]["crowd"].values())
         if not ask_count: return
         o = Arena(st).options(); n = [ask_count.count(i) for i in range(len(o))]
@@ -297,7 +343,7 @@ async def step(code: str, request: Request, after: int = 0, authorization: str =
     seen, errors, timeout, base = len(st["events"]), {}, st["scenario"]["limits"]["turn_timeout_sec"], base_url(request)
     async def wake(task):
         aid = task["agent"]; a = st["agents"][aid]
-        try: await send(a["endpoint"], a["token"], code, {"type": "turn", "to": aid, **Arena(st).briefing(aid, base, task)}, timeout)
+        try: await send(a["endpoint"], a["token"], code, {"type": "turn", "to": aid, **personal(st, aid, task["act"], Arena(st).briefing(aid, base, task))}, timeout)
         except httpx.HTTPStatusError as e: errors[aid] = {"error": "HTTPStatusError", "code": e.response.status_code}
         except Exception as e: errors[aid] = {"error": type(e).__name__}
     await asyncio.gather(*[wake(t) for t in tasks])
